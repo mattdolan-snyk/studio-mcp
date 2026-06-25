@@ -343,9 +343,25 @@ func handleFileOutput(logger zerolog.Logger, invocationCtx workflow.InvocationCo
 	return path, nil
 }
 
-// enhanceOutput enhances the scan output with structured issue data
+// enhanceOutput enhances the scan output with structured issue data.
+// When SNYK_MCP_AXI is truthy, the response is formatted per the AXI
+// (Agent eXperience Interface) principles (https://axi.md): a slim, TOON-style
+// table with pre-computed aggregates instead of a full JSON issue array.
 func (m *McpLLMBinding) enhanceOutput(logger *zerolog.Logger, toolDef SnykMcpToolsDefinition, output string, success bool, workDir string, includeIgnores bool) string {
+	if isAXIEnabled() {
+		return mapScanResponseAXI(logger, toolDef, output, success, workDir, includeIgnores, "")
+	}
 	return mapScanResponse(logger, toolDef, output, success, workDir, includeIgnores)
+}
+
+// isAXIEnabled reports whether AXI output formatting is requested via env.
+func isAXIEnabled() bool {
+	switch strings.ToLower(os.Getenv("SNYK_MCP_AXI")) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
 }
 
 // tryAutoEnableSnykCodeAndRetry handles Snyk Code enablement with user confirmation.

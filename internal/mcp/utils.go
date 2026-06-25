@@ -86,29 +86,39 @@ func buildArg(key string, param convertedToolParameter) string {
 
 // createToolFromDefinition creates an MCP tool from a Snyk tool definition
 func createToolFromDefinition(toolDef *SnykMcpToolsDefinition) mcp.Tool {
-	opts := []mcp.ToolOption{mcp.WithDescription(toolDef.Description)}
+	// AXI principle #2: slim the tool + param descriptions when AXI is enabled,
+	// since the schema rides in every tools/list payload.
+	slim := isAXIEnabled()
+	desc := func(s string) string {
+		if slim {
+			return axiSlimDescription(s)
+		}
+		return s
+	}
+
+	opts := []mcp.ToolOption{mcp.WithDescription(desc(toolDef.Description))}
 	for _, param := range toolDef.Params {
 		switch param.Type {
 		case "string":
 			if param.IsRequired {
-				opts = append(opts, mcp.WithString(param.Name, mcp.Required(), mcp.Description(param.Description)))
+				opts = append(opts, mcp.WithString(param.Name, mcp.Required(), mcp.Description(desc(param.Description))))
 			} else {
-				opts = append(opts, mcp.WithString(param.Name, mcp.Description(param.Description)))
+				opts = append(opts, mcp.WithString(param.Name, mcp.Description(desc(param.Description))))
 			}
 		case "boolean":
 			if param.IsRequired {
-				opts = append(opts, mcp.WithBoolean(param.Name, mcp.Required(), mcp.Description(param.Description)))
+				opts = append(opts, mcp.WithBoolean(param.Name, mcp.Required(), mcp.Description(desc(param.Description))))
 			} else {
-				opts = append(opts, mcp.WithBoolean(param.Name, mcp.Description(param.Description)))
+				opts = append(opts, mcp.WithBoolean(param.Name, mcp.Description(desc(param.Description))))
 			}
 		case "number":
 			if param.IsRequired {
-				opts = append(opts, mcp.WithNumber(param.Name, mcp.Required(), mcp.Description(param.Description)))
+				opts = append(opts, mcp.WithNumber(param.Name, mcp.Required(), mcp.Description(desc(param.Description))))
 			} else {
-				opts = append(opts, mcp.WithNumber(param.Name, mcp.Description(param.Description)))
+				opts = append(opts, mcp.WithNumber(param.Name, mcp.Description(desc(param.Description))))
 			}
 		case "array":
-			propOpts := []mcp.PropertyOption{mcp.Description(param.Description)}
+			propOpts := []mcp.PropertyOption{mcp.Description(desc(param.Description))}
 			if param.Items != nil {
 				propOpts = append(propOpts, mcp.Items(param.Items))
 			}

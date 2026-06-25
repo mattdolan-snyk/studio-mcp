@@ -275,18 +275,24 @@ func (m *McpLLMBinding) defaultHandler(invocationCtx workflow.InvocationContext,
 		if !trustDisabled && !m.folderTrust.IsFolderTrusted(workingDir) {
 			trustErr := fmt.Sprintf("Error: folder '%s' is not trusted. Please run 'snyk_trust' first", workingDir)
 			logger.Error().Msg(trustErr)
-			return mcp.NewToolResultText(trustErr), nil
+			return axiErrorResult("not_trusted",
+				fmt.Sprintf("folder '%s' is not trusted", workingDir),
+				"call snyk_trust with this path first", trustErr), nil
 		}
 
 		if !toolDef.IgnoreAuth {
 			user, whoAmiErr := authentication.CallWhoAmI(&logger, invocationCtx.GetEngine())
 			if whoAmiErr != nil || user == nil {
-				return mcp.NewToolResultText("User not authenticated. Please run 'snyk_auth' first"), nil
+				return axiErrorResult("auth_required", "user not authenticated",
+					"call snyk_auth first", "User not authenticated. Please run 'snyk_auth' first"), nil
 			}
 		}
 
 		if cmd, ok := params["command"]; ok && !verifyCommandArgument(cmd.value) {
-			return mcp.NewToolResultText("Error: The provided binary name is invalid. Only use the `command` argument for python scanning and provide absolute path of python binary path."), nil
+			return axiErrorResult("invalid_argument",
+				"invalid binary name in `command`",
+				"use `command` only for python scanning, with an absolute path to the python binary",
+				"Error: The provided binary name is invalid. Only use the `command` argument for python scanning and provide absolute path of python binary path."), nil
 		}
 
 		args := buildCommand(m.cliPath, toolDef.Command, params)
@@ -303,17 +309,24 @@ func (m *McpLLMBinding) defaultHandler(invocationCtx workflow.InvocationContext,
 		if err != nil {
 			// No output from CLI, return Err
 			if output == "" {
-				return mcp.NewToolResultText(fmt.Sprintf("Error: %s", err.Error())), nil
+				return axiErrorResult("scan_failed", err.Error(), "", fmt.Sprintf("Error: %s", err.Error())), nil
 			}
 
 			// Try Snyk Code auto-enable for snyk-code-0005 error
+			autoEnableHandled := false
 			if strings.Contains(strings.ToLower(output), CodeAutoEnablementError) && toolDef.Name == ToolName.CodeTest {
 				output, success = m.tryAutoEnableSnykCodeAndRetry(ctx, invocationCtx, &logger, workingDir, args, output, toolDef, includeIgnores)
+				autoEnableHandled = true
 			}
 
 			// Return error if not recovered (either non-code-0005 error or failed auto-enable/retry)
 			if !success {
-				return mcp.NewToolResultText(fmt.Sprintf("Error: %s", output)), nil
+				// Preserve the interactive enablement guidance verbatim — it is
+				// instructions for the agent, not a structured error.
+				if autoEnableHandled {
+					return mcp.NewToolResultText(fmt.Sprintf("Error: %s", output)), nil
+				}
+				return axiErrorResult("scan_failed", output, "", fmt.Sprintf("Error: %s", output)), nil
 			}
 		}
 
@@ -362,6 +375,16 @@ func isAXIEnabled() bool {
 	default:
 		return false
 	}
+}
+
+// axiErrorResult returns a structured AXI error (with isError set) when AXI is
+// enabled, otherwise the original plain-text result. AXI principle #6:
+// machine-parseable errors the agent can branch on without scraping prose.
+func axiErrorResult(code, message, hint, plain string) *mcp.CallToolResult {
+	if isAXIEnabled() {
+		return mcp.NewToolResultError(formatAXIError(code, message, hint))
+	}
+	return mcp.NewToolResultText(plain)
 }
 
 // tryAutoEnableSnykCodeAndRetry handles Snyk Code enablement with user confirmation.
@@ -439,6 +462,16 @@ func (m *McpLLMBinding) handleSuccessOutput(invocationCtx workflow.InvocationCon
 		filePath, fileErr := handleFileOutput(logger, invocationCtx, workingDir, toolDef, output)
 		if fileErr != nil {
 			return nil, fileErr
+		}
+		// AXI principle #3/#4: when the full result is offloaded to a file, still
+		// return the aggregate summary line inline so the agent gets the counts
+		// without a second read, plus a pointer to the full result.
+		if isAXIEnabled() {
+			summary := output
+			if i := strings.IndexByte(output, '\n'); i >= 0 {
+				summary = output[:i]
+			}
+			return mcp.NewToolResultText(fmt.Sprintf("%s\nfull result: %s", summary, filePath)), nil
 		}
 		return mcp.NewToolResultText(fmt.Sprintf("Scan results written locally, Read them from: %s", filePath)), nil
 	}

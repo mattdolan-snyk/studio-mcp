@@ -312,7 +312,8 @@
         "test"
       ],
       "ignoreTrust": true,
-      "standardParams": [],
+      "outputMapper": "ScaOutputMapper",
+      "standardParams": ["json"],
       "profiles": ["full", "experimental"],
       "annotations": {
         "readOnlyHint": true,

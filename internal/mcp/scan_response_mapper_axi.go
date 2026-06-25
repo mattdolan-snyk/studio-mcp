@@ -128,10 +128,63 @@ func writeAXIRow(b *strings.Builder, iss *types.IssueData) {
 	b.WriteByte(',')
 	b.WriteString(axiEscape(strings.ToLower(iss.Severity)))
 	b.WriteByte(',')
-	b.WriteString(axiEscape(loc))
+	b.WriteString(axiEscape(axiTruncate(loc)))
 	b.WriteByte(',')
-	b.WriteString(axiEscape(fix))
+	b.WriteString(axiEscape(axiTruncate(fix)))
 	b.WriteByte('\n')
+}
+
+// axiMaxFieldLen caps a single row value (AXI principle #3: content truncation
+// with a size hint). Long values get an inline "…(+N)" marker so the agent
+// knows the field was clipped and by how much.
+const axiMaxFieldLen = 120
+
+func axiTruncate(s string) string {
+	if len(s) <= axiMaxFieldLen {
+		return s
+	}
+	return fmt.Sprintf("%s…(+%d)", s[:axiMaxFieldLen], len(s)-axiMaxFieldLen)
+}
+
+// formatAXIError renders a structured, machine-parseable error block (AXI
+// principle #6). One key per line, value-after-`=`, so an agent can branch on
+// the stable code without string-matching prose. hint is omitted when empty.
+func formatAXIError(code, message, hint string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "error=%s\n", code)
+	fmt.Fprintf(&b, "message=%s\n", axiEscapeLine(message))
+	if hint != "" {
+		fmt.Fprintf(&b, "hint=%s\n", axiEscapeLine(hint))
+	}
+	return b.String()
+}
+
+// axiEscapeLine flattens newlines so a multi-line CLI message stays on one
+// `message=` line (keeps the block trivially parseable).
+func axiEscapeLine(s string) string {
+	return strings.ReplaceAll(strings.TrimSpace(s), "\n", " ")
+}
+
+// axiSlimDescription trims a tool/param description down to its leading gist
+// (AXI principle #2: minimal schemas). Verbose multi-sentence descriptions ride
+// in every tools/list payload; keeping the first sentence roughly halves schema
+// tokens with little loss of meaning. Only applied when AXI is enabled.
+const axiMaxDescLen = 200
+
+func axiSlimDescription(s string) string {
+	s = strings.TrimSpace(s)
+	// Multi-line descriptions front-load the gist; drop everything after line 1.
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = strings.TrimSpace(s[:i])
+	}
+	// Keep just the first sentence.
+	if i := strings.Index(s, ". "); i >= 0 {
+		s = s[:i+1]
+	}
+	if len(s) > axiMaxDescLen {
+		s = strings.TrimSpace(s[:axiMaxDescLen]) + "…"
+	}
+	return s
 }
 
 // axiEscape protects the comma/newline delimiters. Quotes only when needed.
